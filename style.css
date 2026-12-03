@@ -1,0 +1,294 @@
+:root {
+    --bg: #14181c;
+    --card: #1f2830;
+    --line: #2e3b46;
+    --teal: #1fb5ac;
+    --ok: #5fe0b0;
+    --warn: #f2b632;
+    --bad: #ff6b5e;
+    --tx: #f1f4f6;
+    --mu: #98a6b1;
+    box-sizing: border-box;
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px)
+}
+
+@media (prefers-color-scheme:dark) {
+    :root {
+        color-scheme: dark
+    }
+}
+
+* {
+    box-sizing: border-box
+}
+
+html {
+    scroll-padding-top: env(safe-area-inset-top, 0px)
+}
+
+body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--tx);
+    font: 15px/1.45 "Trebuchet MS", "Segoe UI", sans-serif;
+    display: flex;
+    min-height: 100vh
+}
+
+nav {
+    width: 210px;
+    background: #101417;
+    border-right: 1px solid var(--line);
+    padding: 18px 12px;
+    flex-shrink: 0
+}
+
+.brand {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    font-weight: 700;
+    margin-bottom: 22px
+}
+
+.brand span {
+    font-size: 14px;
+    line-height: 1.2
+}
+
+nav button {
+    display: block;
+    width: 100%;
+    text-align: left;
+    background: none;
+    border: 0;
+    color: var(--mu);
+    padding: 10px 12px;
+    border-radius: 10px;
+    font: inherit;
+    cursor: pointer;
+    margin-bottom: 4px
+}
+
+nav button.on,
+nav button:hover {
+    background: var(--card);
+    color: var(--teal)
+}
+
+main {
+    flex: 1;
+    padding: 20px;
+    min-width: 0
+}
+
+h1 {
+    font-size: 22px;
+    margin: 0 0 14px
+}
+
+h2 {
+    font-size: 16px;
+    margin: 0 0 10px
+}
+
+.grid {
+    display: grid;
+    gap: 12px;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    margin-bottom: 16px
+}
+
+.card {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 14px
+}
+
+.big {
+    font-size: 26px;
+    font-weight: 700
+}
+
+.mu {
+    color: var(--mu);
+    font-size: 13px
+}
+
+.ok {
+    color: var(--ok)
+}
+
+.warn {
+    color: var(--warn)
+}
+
+.bad {
+    color: var(--bad)
+}
+
+.two {
+    display: grid;
+    gap: 12px;
+    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+    margin-bottom: 16px
+}
+
+.tank {
+    cursor: pointer
+}
+
+.tank .bar {
+    height: 70px;
+    border: 2px solid var(--line);
+    border-radius: 8px;
+    position: relative;
+    overflow: hidden;
+    margin: 8px 0
+}
+
+.tank .fill {
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    background: linear-gradient(var(--teal), #0d6f78);
+    transition: height .6s
+}
+
+.tank.leak {
+    border-color: var(--bad)
+}
+
+table {
+    width: 100%;
+    border-collapse: collapse
+}
+
+td,
+th {
+    text-align: left;
+    padding: 7px 6px;
+    border-bottom: 1px solid var(--line);
+    font-size: 13px
+}
+
+.wrap {
+    overflow-x: auto
+}
+
+select,
+input,
+button.act {
+    background: #101417;
+    color: var(--tx);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 8px;
+    font: inherit
+}
+
+button.act {
+    cursor: pointer;
+    background: var(--teal);
+    color: #06201e;
+    border: 0;
+    font-weight: 700;
+    margin: 4px 4px 0 0
+}
+
+button.act.red {
+    background: var(--bad)
+}
+
+button.act.gray {
+    background: var(--line);
+    color: var(--tx)
+}
+
+.pill {
+    padding: 2px 8px;
+    border-radius: 99px;
+    font-size: 12px;
+    border: 1px solid currentColor
+}
+
+.flow {
+    stroke-dasharray: 8 8;
+    animation: fl 1s linear infinite
+}
+
+.leakp {
+    animation: pu .8s ease-in-out infinite
+}
+
+@keyframes fl {
+    to {
+        stroke-dashoffset: -16
+    }
+}
+
+@keyframes pu {
+    50% {
+        opacity: .35
+    }
+}
+
+@media (prefers-reduced-motion:reduce) {
+
+    .flow,
+    .leakp {
+        animation: none
+    }
+}
+
+.sec {
+    display: none
+}
+
+.sec.on {
+    display: block
+}
+
+#login {
+    position: fixed;
+    inset: 0;
+    background: var(--bg);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 9
+}
+
+#login .card {
+    width: min(340px, 92vw)
+}
+
+#login input {
+    width: 100%;
+    margin: 6px 0
+}
+
+@media(max-width:700px) {
+    body {
+        flex-direction: column
+    }
+
+    nav {
+        width: 100%;
+        display: flex;
+        overflow-x: auto;
+        padding: 8px
+    }
+
+    nav .brand {
+        display: none
+    }
+
+    nav button {
+        width: auto;
+        white-space: nowrap
+    }
+}
