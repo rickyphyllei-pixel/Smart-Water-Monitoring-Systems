@@ -138,7 +138,7 @@ int main() {
     J(rs, o + "]");
   });
   srv.Get("/api/stats", [&](const httplib::Request&, httplib::Response& rs) {
-    lock_guard<mutex> g(M); int tl = 0, pl = 0; double loss = 0.3;
+    lock_guard<mutex> g(M); int tl = 0, pl = 0; double loss = 0.0;
     for (auto& [id, a] : A) if (a.leak) { (a.type == "Tank" ? tl : pl)++; loss += a.loss; }
     auto act = q("SELECT COUNT(*) FROM alerts WHERE status='active'")[0][0];
     J(rs, "{\"assets\":9,\"tanks\":4,\"pipelines\":5,\"tankLeaks\":" + to_string(tl) + ",\"pipelineLeaks\":" + to_string(pl) +

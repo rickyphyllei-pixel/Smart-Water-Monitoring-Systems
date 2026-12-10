@@ -1,7 +1,7 @@
 """Smart Water Monitoring System - localhost server (Python standard library only, no install needed).
 Serves the frontend and provides the same REST API + SQLite database as the C++ backend.
 Run:  python serve.py   ->  http://localhost:8080   (login: admin / demo123)"""
-import hashlib, json, os, sqlite3, threading, webbrowser
+import hashlib, hmac, json, os, re, secrets, sqlite3, threading, time, webbrowser
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = os.path.dirname(os.path.abspath(__file__)); os.chdir(ROOT)
@@ -9,8 +9,12 @@ PORT = 8080
 db = sqlite3.connect("smart_water_monitoring.db", check_same_thread=False); lock = threading.Lock()
 db.executescript(open("database/schema.sql").read())
 H = lambda salt, pw: hashlib.sha256((salt + pw).encode()).hexdigest()
-if not db.execute("select count(*) from users").fetchone()[0]:
-    db.execute("insert into users(username,salt,password_hash) values('admin','wms-salt',?)", (H("wms-salt", "demo123"),))
+def hpw(salt, pw): return hashlib.pbkdf2_hmac("sha256", pw.encode(), bytes.fromhex(salt), 200000).hex()
+def mk(email, name, pw):
+    salt = secrets.token_hex(16)
+    return db.execute("insert into accounts(email,name,salt,password_hash,created_at) values(?,?,?,?,datetime('now','localtime'))", (email, name, salt, hpw(salt, pw))).lastrowid
+if not db.execute("select count(*) from accounts").fetchone()[0]: mk("demo@smartwater.com", "Demo User", "demo123")
+FAILS = {}
 ASSETS = {"TANK-MAIN": ("Main Tank", "Tank", 0), "TANK-NORTH": ("North Tank", "Tank", 0), "TANK-SOUTH": ("South Tank", "Tank", 0),
           "TANK-SURGE": ("Surge Tank", "Tank", 0), "PIPE-NS": ("North Supply Pipe", "Pipeline", 62), "PIPE-SS": ("South Supply Pipe", "Pipeline", 60),
           "PIPE-XO": ("Crossover Pipe", "Pipeline", 55), "PIPE-MO": ("Main Outlet Pipe", "Pipeline", 58), "PIPE-SO": ("Surge Outlet Pipe", "Pipeline", 52)}
@@ -26,14 +30,27 @@ sev = lambda r: "Major" if r >= 20 else "Moderate" if r >= 9.5 else "Minor"
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *a, **k): super().__init__(*a, directory="frontend", **k)
     def log_message(self, *a): pass
-    def send_json(self, obj, code=200):
+    def send_json(self, obj, code=200, cookie=None):
         b = json.dumps(obj).encode(); self.send_response(code)
         self.send_header("Content-Type", "application/json"); self.send_header("Access-Control-Allow-Origin", "*")
+        if cookie: self.send_header("Set-Cookie", cookie)
         self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+    def token(self):
+        m = re.search(r"sid=([0-9a-f]{64})", self.headers.get("Cookie", "")); return m.group(1) if m else None
+    def uid(self):
+        t = self.token()
+        if not t: return None
+        with lock: r = db.execute("select account_id from sessions where token=? and expires_at>datetime('now','localtime')", (t,)).fetchone()
+        return r[0] if r else None
+    def start(self, aid):  # call while holding lock
+        t = secrets.token_hex(32)
+        db.execute("insert into sessions values(?,?,datetime('now','localtime','+7 days'))", (t, aid)); db.commit()
+        return f"sid={t}; HttpOnly; SameSite=Strict; Path=/; Max-Age=604800"
     def do_OPTIONS(self):
         self.send_response(204); self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Headers", "Content-Type"); self.end_headers()
     def do_GET(self):
+        if self.path.startswith("/api/") and self.uid() is None: return self.send_json({"ok": False, "error": "Please log in"}, 401)
         if self.path == "/api/alerts":
             cols = "id,asset_name,asset_type,location,severity,loss_rate,pressure_drop,status,detected_at,resolved_at"
             with lock: rows = db.execute(f"select {cols} from alerts order by id desc").fetchall()
@@ -43,15 +60,31 @@ class Handler(SimpleHTTPRequestHandler):
                 c = lambda t: db.execute("select count(*) from alerts where status='active' and asset_type=?", (t,)).fetchone()[0]
                 loss = db.execute("select coalesce(sum(loss_rate),0) from alerts where status='active'").fetchone()[0]
                 act = db.execute("select count(*) from alerts where status='active'").fetchone()[0]
-            return self.send_json({"tankLeaks": c("Tank"), "pipelineLeaks": c("Pipeline"), "activeAlerts": act, "lossLpm": round(0.3 + loss, 2)})
+            return self.send_json({"tankLeaks": c("Tank"), "pipelineLeaks": c("Pipeline"), "activeAlerts": act, "lossLpm": round(loss, 2)})
         super().do_GET()
     def do_POST(self):
         d = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}"); p = self.path
+        if p not in ("/api/login", "/api/register") and self.uid() is None: return self.send_json({"ok": False, "error": "Please log in"}, 401)
         with lock:
+            if p == "/api/register":
+                e = d.get("email", "").strip().lower(); pw = d.get("password", ""); nm = d.get("name", "").strip()[:60]
+                if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", e) or len(pw) < 8:
+                    return self.send_json({"ok": False, "error": "Enter a valid email and a password of at least 8 characters."}, 400)
+                if db.execute("select 1 from accounts where email=?", (e,)).fetchone():
+                    return self.send_json({"ok": False, "error": "That email is already registered."}, 409)
+                aid = mk(e, nm, pw); db.commit()
+                return self.send_json({"ok": True, "name": nm}, 200, self.start(aid))
             if p == "/api/login":
-                r = db.execute("select salt,password_hash from users where username=?", (d.get("username", ""),)).fetchone()
-                ok = bool(r) and H(r[0], d.get("password", "")) == r[1]
-                return self.send_json({"ok": ok}, 200 if ok else 401)
+                e = d.get("email", "").strip().lower(); now = time.time()
+                FAILS[e] = [t for t in FAILS.get(e, []) if now - t < 60]
+                if len(FAILS[e]) >= 5: return self.send_json({"ok": False, "error": "Too many attempts. Wait a minute and try again."}, 429)
+                r = db.execute("select id,salt,password_hash,name from accounts where email=?", (e,)).fetchone()
+                if not (r and hmac.compare_digest(hpw(r[1], d.get("password", "")), r[2])):
+                    FAILS[e].append(now); return self.send_json({"ok": False, "error": "Invalid email or password."}, 401)
+                return self.send_json({"ok": True, "name": r[3]}, 200, self.start(r[0]))
+            if p == "/api/logout":
+                db.execute("delete from sessions where token=?", (self.token(),)); db.commit()
+                return self.send_json({"ok": True}, 200, "sid=; Path=/; Max-Age=0")
             if p == "/api/leaks/start":
                 a = ASSETS.get(d.get("id")); rate = float(d.get("rate", 0))
                 if not a or rate <= 0 or db.execute("select 1 from alerts where asset_id=? and status!='resolved'", (d["id"],)).fetchone():
