@@ -10,7 +10,7 @@ The system monitors 4 water tanks and 5 pipelines, detects and simulates leaks i
 Hosted with GitHub Pages from the `docs/` folder (offline demo mode, simulated data): https://rickyphyllei-pixel.github.io/Smart-Water-Monitoring-System/
 
 ## Features
-- Accounts: register and log in with your own email and password. Passwords are stored only as salted PBKDF2 hashes in the private SQLite database, sessions use an HttpOnly cookie, and repeated wrong logins are rate-limited. Demo account: `demo@smartwater.com` / `demo123`
+- Accounts: register and log in with your own email and password. Passwords are stored only as salted PBKDF2 hashes, and emails only as keyed hashes (the key is in `secret.key`), in the private SQLite database, sessions use an HttpOnly cookie, and repeated wrong logins are rate-limited. Demo account: `demo@smartwater.com` / `demo123`
 - Dashboard: assets, active leaks, alerts, water loss (L/min), tank levels, pipeline pressure and flow, daily and weekly loss charts
 - Tank monitoring: Main, North, South and Surge tanks with level, volume, pressure and leak status
 - Pipeline monitoring: North Supply, South Supply, Crossover, Main Outlet and Surge Outlet pipes with pressure (PSI), flow and loss rate

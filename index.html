@@ -74,6 +74,33 @@
         </section>
         <section id="assets" class="sec">
             <h1>Assets</h1>
+            <div class="row"><button class="act" onclick="showForm('tank')">Add tank</button><button class="act gray"
+                    onclick="showForm('pipe')">Add pipeline</button></div>
+            <div class="card" id="fTank" style="display:none;margin-bottom:16px">
+                <h2>Add a water tank</h2>
+                <div class="fg">
+                    <label>Tank name<input id="tnName"></label><label>Location<input id="tnLoc"></label><label>Capacity
+                        (litres)<input id="tnCap" type="number" min="1" value="5000"></label>
+                    <label>Current level (%)<input id="tnLvl" type="number" min="0" max="100"
+                            value="70"></label><label>Pressure (PSI)<input id="tnPsi" type="number" min="0"
+                            value="45"></label><label>Flow (L/min)<input id="tnFlow" type="number" min="0"
+                            value="20"></label>
+                </div>
+                <div class="bad mu" id="fTankErr"></div><button class="act" onclick="addTank()">Save
+                    tank</button><button class="act gray" onclick="showForm('')">Cancel</button>
+            </div>
+            <div class="card" id="fPipe" style="display:none;margin-bottom:16px">
+                <h2>Add a pipeline</h2>
+                <div class="fg">
+                    <label>Pipeline name<input id="plName"></label><label>Location<input
+                            id="plLoc"></label><label>From<select id="plFrom"></select></label><label>To<select
+                            id="plTo"></select></label>
+                    <label>Pressure (PSI)<input id="plPsi" type="number" min="0" value="55"></label><label>Flow
+                        (L/min)<input id="plFlow" type="number" min="0" value="20"></label>
+                </div>
+                <div class="bad mu" id="fPipeErr"></div><button class="act" onclick="addPipe()">Save
+                    pipeline</button><button class="act gray" onclick="showForm('')">Cancel</button>
+            </div>
             <h2>Water tanks</h2>
             <div class="grid" id="tankGrid"></div>
             <div class="card" id="tankDetail">Select a tank for details.</div>

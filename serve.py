@@ -10,14 +10,27 @@ db = sqlite3.connect("smart_water_monitoring.db", check_same_thread=False); lock
 db.executescript(open("database/schema.sql").read())
 H = lambda salt, pw: hashlib.sha256((salt + pw).encode()).hexdigest()
 def hpw(salt, pw): return hashlib.pbkdf2_hmac("sha256", pw.encode(), bytes.fromhex(salt), 200000).hex()
+KEYF = "secret.key"
+if not os.path.exists(KEYF): open(KEYF, "w").write(secrets.token_hex(32))
+KEY = bytes.fromhex(open(KEYF).read().strip())
+def eh(e): return hmac.new(KEY, e.strip().lower().encode(), "sha256").hexdigest()  # emails are stored as keyed hashes
+for _r in db.execute("select id,email from accounts where email like '%@%'").fetchall(): db.execute("update accounts set email=? where id=?", (eh(_r[1]), _r[0]))
+db.commit()
 def mk(email, name, pw):
     salt = secrets.token_hex(16)
-    return db.execute("insert into accounts(email,name,salt,password_hash,created_at) values(?,?,?,?,datetime('now','localtime'))", (email, name, salt, hpw(salt, pw))).lastrowid
+    return db.execute("insert into accounts(email,name,salt,password_hash,created_at) values(?,?,?,?,datetime('now','localtime'))", (eh(email), name, salt, hpw(salt, pw))).lastrowid
 if not db.execute("select count(*) from accounts").fetchone()[0]: mk("demo@smartwater.com", "Demo User", "demo123")
 FAILS = {}
+BASE_IDS = {"TANK-MAIN", "TANK-NORTH", "TANK-SOUTH", "TANK-SURGE", "PIPE-NS", "PIPE-SS", "PIPE-XO", "PIPE-MO", "PIPE-SO"}
+for _c in ("from_id", "to_id"):
+    try: db.execute(f"alter table assets add column {_c} text")
+    except sqlite3.OperationalError: pass
+try: db.execute("alter table assets add column location text")
+except sqlite3.OperationalError: pass
 ASSETS = {"TANK-MAIN": ("Main Tank", "Tank", 0), "TANK-NORTH": ("North Tank", "Tank", 0), "TANK-SOUTH": ("South Tank", "Tank", 0),
           "TANK-SURGE": ("Surge Tank", "Tank", 0), "PIPE-NS": ("North Supply Pipe", "Pipeline", 62), "PIPE-SS": ("South Supply Pipe", "Pipeline", 60),
           "PIPE-XO": ("Crossover Pipe", "Pipeline", 55), "PIPE-MO": ("Main Outlet Pipe", "Pipeline", 58), "PIPE-SO": ("Surge Outlet Pipe", "Pipeline", 52)}
+for r in db.execute("select id,name,type,base_psi from assets"): ASSETS.setdefault(r[0], (r[1], r[2], r[3] or 0))
 if not db.execute("select count(*) from alerts").fetchone()[0]:
     for aid, rate, drop, sev, h in [("PIPE-NS", 20, 24, "Major", 75), ("TANK-SOUTH", 9.5, 0, "Moderate", 52), ("PIPE-MO", 3.5, 4, "Minor", 20)]:
         n, t, _ = ASSETS[aid]
@@ -42,14 +55,23 @@ class Handler(SimpleHTTPRequestHandler):
         if not t: return None
         with lock: r = db.execute("select account_id from sessions where token=? and expires_at>datetime('now','localtime')", (t,)).fetchone()
         return r[0] if r else None
-    def start(self, aid):  # call while holding lock
+    def start(self, aid, remember=True):  # call while holding lock
         t = secrets.token_hex(32)
         db.execute("insert into sessions values(?,?,datetime('now','localtime','+7 days'))", (t, aid)); db.commit()
-        return f"sid={t}; HttpOnly; SameSite=Strict; Path=/; Max-Age=604800"
+        return f"sid={t}; HttpOnly; SameSite=Strict; Path=/" + ("; Max-Age=604800" if remember else "")
     def do_OPTIONS(self):
         self.send_response(204); self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Headers", "Content-Type"); self.end_headers()
     def do_GET(self):
+        if self.path == "/api/me":
+            u = self.uid()
+            with lock: r = db.execute("select name from accounts where id=?", (u,)).fetchone() if u else None
+            return self.send_json({"ok": bool(r), "name": r[0] if r else ""})
+        if self.path == "/api/assets":
+            if self.uid() is None: return self.send_json({"ok": False, "error": "Please log in"}, 401)
+            with lock: rows = db.execute("select id,name,type,location,base_psi,base_flow,base_level,capacity,from_id,to_id from assets order by rowid").fetchall()
+            keys = ("id", "name", "type", "location", "psi", "flow", "level", "capacity", "from", "to")
+            return self.send_json({"ok": True, "assets": [dict(zip(keys, r)) for r in rows if r[0] not in BASE_IDS]})
         if self.path.startswith("/api/") and self.uid() is None: return self.send_json({"ok": False, "error": "Please log in"}, 401)
         if self.path == "/api/alerts":
             cols = "id,asset_name,asset_type,location,severity,loss_rate,pressure_drop,status,detected_at,resolved_at"
@@ -70,21 +92,29 @@ class Handler(SimpleHTTPRequestHandler):
                 e = d.get("email", "").strip().lower(); pw = d.get("password", ""); nm = d.get("name", "").strip()[:60]
                 if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", e) or len(pw) < 8:
                     return self.send_json({"ok": False, "error": "Enter a valid email and a password of at least 8 characters."}, 400)
-                if db.execute("select 1 from accounts where email=?", (e,)).fetchone():
+                if db.execute("select 1 from accounts where email=?", (eh(e),)).fetchone():
                     return self.send_json({"ok": False, "error": "That email is already registered."}, 409)
                 aid = mk(e, nm, pw); db.commit()
-                return self.send_json({"ok": True, "name": nm}, 200, self.start(aid))
+                return self.send_json({"ok": True, "name": nm}, 200, self.start(aid, d.get("remember", True) is not False))
             if p == "/api/login":
                 e = d.get("email", "").strip().lower(); now = time.time()
                 FAILS[e] = [t for t in FAILS.get(e, []) if now - t < 60]
                 if len(FAILS[e]) >= 5: return self.send_json({"ok": False, "error": "Too many attempts. Wait a minute and try again."}, 429)
-                r = db.execute("select id,salt,password_hash,name from accounts where email=?", (e,)).fetchone()
+                r = db.execute("select id,salt,password_hash,name from accounts where email=?", (eh(e),)).fetchone()
                 if not (r and hmac.compare_digest(hpw(r[1], d.get("password", "")), r[2])):
                     FAILS[e].append(now); return self.send_json({"ok": False, "error": "Invalid email or password."}, 401)
-                return self.send_json({"ok": True, "name": r[3]}, 200, self.start(r[0]))
+                return self.send_json({"ok": True, "name": r[3]}, 200, self.start(r[0], d.get("remember", True) is not False))
             if p == "/api/logout":
                 db.execute("delete from sessions where token=?", (self.token(),)); db.commit()
                 return self.send_json({"ok": True}, 200, "sid=; Path=/; Max-Age=0")
+            if p == "/api/assets":
+                a_id = str(d.get("id", "")); nm = str(d.get("name", ""))[:60]; ty = d.get("type")
+                if not re.fullmatch(r"[A-Z0-9-]{3,40}", a_id) or not nm or ty not in ("Tank", "Pipeline"): return self.send_json({"ok": False, "error": "Invalid asset"}, 400)
+                ASSETS[a_id] = (nm, ty, float(d.get("psi") or 0))
+                db.execute("insert into assets(id,name,type,base_psi,base_flow,base_level,capacity,location,from_id,to_id) values(?,?,?,?,?,?,?,?,?,?) on conflict(id) do update set name=excluded.name,type=excluded.type,base_psi=excluded.base_psi,base_flow=excluded.base_flow,base_level=excluded.base_level,capacity=excluded.capacity,location=excluded.location,from_id=excluded.from_id,to_id=excluded.to_id", (a_id, nm, ty, float(d.get("psi") or 0), float(d.get("flow") or 0), float(d.get("level") or 0), float(d.get("capacity") or 0), str(d.get("location", ""))[:80], str(d.get("from") or "")[:40], str(d.get("to") or "")[:40]))
+                db.commit(); return self.send_json({"ok": True})
+            if p == "/api/assets/delete":
+                ASSETS.pop(d.get("id"), None); db.execute("delete from assets where id=?", (d.get("id"),)); db.commit(); return self.send_json({"ok": True})
             if p == "/api/leaks/start":
                 a = ASSETS.get(d.get("id")); rate = float(d.get("rate", 0))
                 if not a or rate <= 0 or db.execute("select 1 from alerts where asset_id=? and status!='resolved'", (d["id"],)).fetchone():

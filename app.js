@@ -126,7 +126,7 @@ setInterval(()=>{$("clk").textContent=new Date().toLocaleString([],{month:"short
 let extraLoss=0,selN=null,alarmT=null,AC=null;
 function renderHero(){}
 function renderStats(){const tl=tanks.filter(t=>t.leak).length,pl=pipes.filter(p=>p.leak).length,act=alerts.filter(a=>a.status==="active").length,loss=tanks.reduce((s,t)=>s+t.loss,0)+pipes.reduce((s,p)=>s+p.loss,0);
- const items=[["Total monitored assets",9],["Total water tanks",4],["Total pipelines",5],["Active tank leaks",tl,tl?"bad":"ok"],["Active pipeline leaks",pl,pl?"bad":"ok"],["Total active leaks",tl+pl,tl+pl?"bad":"ok"],["Active alerts",act,act?"bad":"ok"],["Total water loss (L/min)",loss>0?+loss.toFixed(1):0,loss>=9.5?"bad":loss>0?"warn":"ok"],["System health",tl+pl?"Degraded":"Healthy",tl+pl?"bad":"ok"]];
+ const items=[["Total monitored assets",tanks.length+pipes.length],["Total water tanks",tanks.length],["Total pipelines",pipes.length],["Active tank leaks",tl,tl?"bad":"ok"],["Active pipeline leaks",pl,pl?"bad":"ok"],["Total active leaks",tl+pl,tl+pl?"bad":"ok"],["Active alerts",act,act?"bad":"ok"],["Total water loss (L/min)",loss>0?+loss.toFixed(1):0,loss>=9.5?"bad":loss>0?"warn":"ok"],["System health",tl+pl?"Degraded":"Healthy",tl+pl?"bad":"ok"]];
  $("stats").innerHTML=items.map(statCard).join("")}
 function renderOv(){$("ov").innerHTML="<tr><th>Asset</th><th>Type</th><th>Status</th></tr>"+[...tanks.map(t=>[t,"Tank"]),...pipes.map(p=>[p,"Pipeline"])].map(([a,ty])=>`<tr><td>${a.name}</td><td>${ty}</td><td class="${col(a)}">${cond(a)}</td></tr>`).join("")}
 function lineChart(el,S,lab,W,H,leg,hi){el.setAttribute("viewBox","0 0 "+W+" "+H);
@@ -186,4 +186,70 @@ function pipeInfo(id){selP=selP===id?null:id;renderPipes()}
 /* ---- dashboard keeps only the recent leakage activities list ---- */
 function renderMon(){const ev=[];alerts.forEach(a=>{ev.push([a.at,`<b class="${a.sev==="Major"?"bad":"warn"}">${a.sev}</b> ${a.type.toLowerCase()} leak started on ${a.asset} (${a.rate} L/min)`]);if(a.res)ev.push([a.res,`<b class="ok">Resolved</b> ${a.asset} leak`])});
  ev.sort((x,y)=>y[0]-x[0]);$("act").innerHTML=ev.slice(0,8).map(e=>`<div style="margin-bottom:6px">${e[1]} <span class="mu">${e[0].toLocaleString()}</span></div>`).join("")||'<div class="mu">No leaks recorded yet.</div>'}
+
+/* ---- locations, add / remove tanks and pipelines, local accounts ---- */
+const LOC={"TANK-MAIN":"Main Plant","TANK-NORTH":"North Block","TANK-SOUTH":"South Block","TANK-SURGE":"Pump House","PIPE-NS":"North Block to Main Plant","PIPE-SS":"South Block to Main Plant","PIPE-XO":"North Block to South Block","PIPE-MO":"Main Plant to Consumers","PIPE-SO":"Pump House to Consumers"};
+[...tanks,...pipes].forEach(a=>a.loc=LOC[a.id]);
+function showForm(t){$("fTank").style.display=t==="tank"?"block":"none";$("fPipe").style.display=t==="pipe"?"block":"none";
+ if(t==="pipe"){const o=tanks.map(a=>`<option value="${a.id}">${a.name}</option>`).join("");$("plFrom").innerHTML=o;$("plTo").innerHTML=o+'<option value="OUT">Consumers</option>';$("plTo").value="OUT"}}
+function slug(n,p){const b=p+"-"+n.toUpperCase().replace(/[^A-Z0-9]+/g,"-").replace(/^-|-$/g,"").slice(0,14);let id=b,i=2;while([...tanks,...pipes].some(a=>a.id===id))id=b+"-"+i++;return id}
+function saveAssets(){try{localStorage.setItem("wms_assets",JSON.stringify({tanks:tanks.filter(t=>t.custom),pipes:pipes.filter(p=>p.custom)}))}catch(e){}}
+function srvAsset(a,k){return {id:a.id,name:a.name,type:k==="tank"?"Tank":"Pipeline",psi:a.psi,flow:a.flow,level:a.lvl||0,capacity:a.cap||0,location:a.loc}}
+function registerAsset(k,a,quiet){(k==="tank"?tanks:pipes).push(a);(k==="tank"?base.tanks:base.pipes).push(JSON.parse(JSON.stringify(a)));if(k==="tank"){base2.tl.push(0);pos[a.id]=a.xy}
+ if(!quiet){saveAssets();api("/api/assets",srvAsset(a,k))}}
+function syncAssets(){tanks.filter(t=>t.custom).forEach(t=>api("/api/assets",srvAsset(t,"tank")));pipes.filter(p=>p.custom).forEach(p=>api("/api/assets",srvAsset(p,"pipe")))}
+function dupName(n){return [...tanks,...pipes].some(a=>a.name.toLowerCase()===n.toLowerCase())}
+function addTank(){const g=i=>$(i).value.trim(),n=g("tnName"),loc=g("tnLoc"),cap=+g("tnCap"),lvl=+g("tnLvl"),psi=+g("tnPsi"),flow=+g("tnFlow"),e=$("fTankErr");
+ if(!n||!loc){e.textContent="Enter a name and a location.";return}if(dupName(n)){e.textContent="An asset with that name already exists.";return}
+ if(!(cap>0)||!(lvl>=0&&lvl<=100)||!(psi>=0)||!(flow>=0)){e.textContent="Check the numbers: capacity above 0 and level from 0 to 100.";return}
+ const k=tanks.filter(t=>t.custom).length;registerAsset("tank",{id:slug(n,"TANK"),name:n,loc,cap,lvl,psi,flow,loss:0,leak:null,upd:new Date(),custom:true,xy:[20+(k%6)*120,410+Math.floor(k/6)*90]});
+ e.textContent="";["tnName","tnLoc"].forEach(i=>$(i).value="");showForm("");render()}
+function addPipe(){const g=i=>$(i).value.trim(),n=g("plName"),loc=g("plLoc"),psi=+g("plPsi"),flow=+g("plFlow"),from=$("plFrom").value,to=$("plTo").value,e=$("fPipeErr");
+ if(!n||!loc){e.textContent="Enter a name and a location.";return}if(dupName(n)){e.textContent="An asset with that name already exists.";return}
+ if(!from||from===to){e.textContent="Choose two different ends for the pipeline.";return}if(!(psi>=0)||!(flow>=0)){e.textContent="Check the numbers.";return}
+ registerAsset("pipe",{id:slug(n,"PIPE"),name:n,loc,psi,flow,from,to,loss:0,leak:null,upd:new Date(),custom:true});
+ e.textContent="";["plName","plLoc"].forEach(i=>$(i).value="");showForm("");render()}
+function removeAsset(k,id){const L=k==="tank"?tanks:pipes,a=L.find(x=>x.id===id),m=$(k==="tank"?"tankDetail":"pipeDetail");
+ if(a.leak){m.innerHTML+=`<div class="bad">Stop the leak on ${a.name} before removing it.</div>`;return}
+ if(k==="tank"&&pipes.some(p=>p.from===id||p.to===id)){m.innerHTML+=`<div class="bad">Remove the pipelines connected to ${a.name} first.</div>`;return}
+ const i=L.indexOf(a);L.splice(i,1);(k==="tank"?base.tanks:base.pipes).splice(i,1);if(k==="tank"){base2.tl.splice(i,1);delete pos[id];selT=null}else{delete PATHS[id];selP=null}
+ if(selN&&selN[1]===id)selN=null;saveAssets();api("/api/assets/delete",{id});render()}
+const rmBtn=(k,a)=>a.custom?`<br><button class="act red" onclick="removeAsset('${k}','${a.id}')">Remove this ${k==="tank"?"tank":"pipeline"}</button>`:"";
+function renderTanks(){$("tankGrid").innerHTML=tanks.map(t=>`<div class="card tank ${t.leak?"leak":""} ${selT===t.id?"sel":""}" onclick="tankInfo('${t.id}')"><b>${t.name}</b>${selT===t.id?' <span class="pill" style="color:#4da3ff">Selected</span>':""}<div class="mu">${t.id}</div><div class="mu">${t.loc||""}</div><div class="bar"><div class="fill" style="height:${t.lvl}%"></div></div><div class="big">${t.lvl.toFixed(1)}%</div><div class="${col(t)}">${t.leak?"LEAK · "+t.leak.rate+" L/min":"No leak"}</div></div>`).join("");
+ const b=$("tankDetail");if(!selT){b.innerHTML="Select a tank for details.";return}const t=asset("tank",selT);
+ b.innerHTML=`<h2 style="color:#4da3ff">${t.name} (${t.id})</h2>Location: ${t.loc||"-"} · Capacity ${t.cap.toLocaleString()} L · Volume ${Math.round(t.cap*t.lvl/100).toLocaleString()} L · Pressure ${t.psi} PSI · Flow ${t.flow} L/min · Loss ${t.loss>0?t.loss.toFixed(1):0} L/min<br>Condition: <b class="${col(t)}">${cond(t)}</b> · Updated ${T(t.upd)}${rmBtn("tank",t)}`}
+function renderPipes(){$("pipeTbl").innerHTML="<tr><th>Pipeline</th><th>ID</th><th>Location</th><th>PSI</th><th>Flow L/min</th><th>Loss L/min</th><th>Condition</th><th>Leak</th></tr>"+pipes.map(p=>`<tr class="${selP===p.id?"sel":""}" style="cursor:pointer" onclick="pipeInfo('${p.id}')"><td>${p.name}</td><td>${p.id}</td><td>${p.loc||""}</td><td>${p.psi}</td><td>${p.flow}</td><td>${p.loss>0?p.loss.toFixed(1):0}</td><td class="${col(p)}">${cond(p)}</td><td>${p.leak?"Detected":"None"}</td></tr>`).join("");
+ const b=$("pipeDetail");if(!selP){b.innerHTML="Select a pipeline row for details.";return}const p=asset("pipe",selP),nm=id=>id==="OUT"?"Consumers":(asset("tank",id)||{}).name;
+ b.innerHTML=`<h2 style="color:#4da3ff">${p.name} (${p.id})</h2>Location: ${p.loc||"-"} · From ${nm(p.from)} to ${nm(p.to)} · Pressure ${p.psi} PSI · Flow ${p.flow} L/min · Loss ${p.loss>0?p.loss.toFixed(1):0} L/min<br>Severity: ${p.leak?sev(p.leak.rate):"None"} · Status: <b class="${col(p)}">${p.leak?"Active leak":"Normal"}</b> · Detected: ${p.leak?p.leak.at.toLocaleString():"-"}${rmBtn("pipe",p)}`}
+function geo(p){if(PATHS[p.id])return PATHS[p.id];
+ const T0=id=>id==="OUT"?{x:690,y:150,w:64,h:90}:{x:pos[id][0],y:pos[id][1],w:80,h:60},f=T0(p.from),t=T0(p.to);let d;
+ if(p.to==="OUT"){const k=pipes.filter(q=>q.custom&&q.to==="OUT").indexOf(p),sy=f.y+f.h/2,ex=690,ey=165+Math.min(Math.max(k,0),5)*14,mx=652-6*Math.max(k,0);d=[[f.x+f.w,sy],[mx,sy],[mx,ey],[ex,ey]]}
+ else if(t.x>=f.x+f.w+20){const sy=f.y+f.h/2,ey=t.y+t.h/2,m=(f.x+f.w+t.x)/2,mx=[265,285,480,500,620].reduce((q,c)=>Math.abs(c-m)<Math.abs(q-m)?c:q);d=[[f.x+f.w,sy],[mx,sy],[mx,ey],[t.x,ey]]}
+ else{const dn=t.y>f.y,sx=f.x+f.w/2,ex=t.x+t.w/2,sy=dn?f.y+f.h:f.y,ey=dn?t.y:t.y+t.h,my=(sy+ey)/2;d=[[sx,sy],[sx,my],[ex,my],[ex,ey]]}
+ const mid=[(d[1][0]+d[2][0])/2,(d[1][1]+d[2][1])/2];return PATHS[p.id]={d,lab:[mid[0]+10,mid[1]-14,"start"],mk:mid}}
+function renderNet(){let s="";
+ pipes.forEach(p=>{const P=geo(p),on=selN&&selN[1]===p.id,c=on?SEL:lc(p),pts=P.d.map(q=>q.join(",")).join(" "),[lx,ly,an]=P.lab;
+  s+=`<g style="cursor:pointer" onclick="netInfo('pipe','${p.id}')"><polyline points="${pts}" fill="none" stroke="${c}" stroke-width="${on?16:9}" stroke-linejoin="round" opacity=".3"/><polyline class="flow" points="${pts}" fill="none" stroke="${c}" stroke-width="4" stroke-linejoin="round"/>${p.leak?`<circle class="leakp" cx="${P.mk[0]}" cy="${P.mk[1]}" r="12" fill="var(--bad)"/><text x="${P.mk[0]}" y="${P.mk[1]+4}" text-anchor="middle" font-size="12" fill="#fff">!</text><circle class="d" cx="${P.mk[0]-4}" cy="${P.mk[1]+12}" r="3" fill="#8fd3ff"/><circle class="d" cx="${P.mk[0]+4}" cy="${P.mk[1]+12}" r="3" fill="#8fd3ff" style="animation-delay:.5s"/>`:""}<text x="${lx}" y="${ly}" text-anchor="${an}" font-size="10.5" fill="${on?SEL:"#f1f4f6"}" font-weight="${on?700:400}">${p.name}</text><text x="${lx}" y="${ly+12}" text-anchor="${an}" font-size="10.5" fill="#98a6b1">${p.psi} PSI</text></g>`});
+ tanks.forEach(t=>{const[x,y]=pos[t.id],on=selN&&selN[1]===t.id;s+=`<g style="cursor:pointer" onclick="netInfo('tank','${t.id}')"><rect x="${x}" y="${y}" width="80" height="60" rx="10" fill="${on?"#17324d":"#1f2830"}" stroke="${on?SEL:t.leak?"#ff6b5e":"#1fb5ac"}" stroke-width="${on?4:2.5}"/><svg x="${x+3}" y="${y+3}" width="74" height="54"><rect class="w" y="${54*(1-t.lvl/100)}" width="74" height="${54*t.lvl/100+6}" fill="${on?SEL:"#1fb5ac"}" opacity=".45"/></svg><text x="${x+40}" y="${y+18}" text-anchor="middle" font-size="${t.name.length>11?9:11}" fill="#fff">${t.name}</text><text x="${x+40}" y="${y+40}" text-anchor="middle" font-size="17" font-weight="700" fill="#fff">${t.lvl.toFixed(0)}%</text>${t.leak?`<text x="${x+40}" y="${y+54}" text-anchor="middle" font-size="9" font-weight="700" fill="#ff6b5e">TANK LEAK</text>`:""}</g>`});
+ const dem=pipes.filter(p=>p.to==="OUT").reduce((a,p)=>a+p.flow,0),need=base.pipes.filter(p=>p.to==="OUT").reduce((a,p)=>a+p.flow,0),pct=need?Math.round(dem/need*100):100,oc=selN&&selN[0]==="out";
+ s+=`<g style="cursor:pointer" onclick="netInfo('out','OUT')"><rect x="690" y="150" width="64" height="90" rx="10" fill="${oc?"#17324d":"#1f2830"}" stroke="${oc?SEL:"#f2b632"}" stroke-width="${oc?4:2.5}"/><path d="M700 200h44M706 190v18M722 190v18M738 190v18" stroke="${oc?SEL:"#f2b632"}" stroke-width="2" fill="none"/><text x="722" y="170" text-anchor="middle" font-size="11" fill="#fff">Consumers</text><text x="722" y="224" text-anchor="middle" font-size="16" font-weight="700" fill="${pct<100?"#f2b632":"#5fe0b0"}">${pct}%</text><text x="722" y="236" text-anchor="middle" font-size="10" fill="#98a6b1">${dem} L/min</text></g>`;
+ $("netsvg").setAttribute("viewBox","0 0 760 "+Math.max(380,Math.max(...tanks.map(t=>pos[t.id][1]+60))+30));$("netsvg").innerHTML=s;const b=$("netDetail");
+ if(!selN)b.innerHTML="Select a tank or pipe in the diagram. The one you select turns blue.";
+ else if(selN[0]==="out")b.innerHTML=`<b>Consumers</b> receive ${dem} of ${need} L/min needed (${pct}% of demand met).`;
+ else{const a=asset(selN[0],selN[1]);b.innerHTML=`<h2 style="color:${SEL}">${a.name} (${selN[0]==="tank"?"Tank":"Pipeline"})</h2>Location: ${a.loc||"-"} · Pressure ${a.psi} PSI · Flow ${a.flow} L/min · Loss ${a.loss>0?a.loss.toFixed(1):0} L/min<br>Severity: ${a.leak?sev(a.leak.rate):"None"} · Status: <b class="${col(a)}">${a.leak?"Leaking":"Normal"}</b> · Detected: ${a.leak?a.leak.at.toLocaleString():"-"}`}}
+/* accounts: server database when it is running, otherwise stored (hashed) in this browser */
+const hex=u=>[...u].map(x=>x.toString(16).padStart(2,"0")).join(""),unhex=s=>new Uint8Array(s.match(/../g).map(q=>parseInt(q,16)));
+async function hashPw(pw,salt){const k=await crypto.subtle.importKey("raw",new TextEncoder().encode(pw),"PBKDF2",false,["deriveBits"]);return hex(new Uint8Array(await crypto.subtle.deriveBits({name:"PBKDF2",salt,iterations:150000,hash:"SHA-256"},k,256)))}
+async function localAuth(mode,e,pw,name){let U={};try{U=JSON.parse(localStorage.getItem("wms_users")||"{}")}catch(x){}
+ if(mode==="up"){if(U[e]||e==="demo@smartwater.com")return{ok:false,error:"That email is already registered."};const salt=crypto.getRandomValues(new Uint8Array(16));U[e]={name,salt:hex(salt),h:await hashPw(pw,salt)};localStorage.setItem("wms_users",JSON.stringify(U));return{ok:true,name}}
+ if(e==="demo@smartwater.com"&&pw==="demo123")return{ok:true,name:"Demo"};
+ const u=U[e];if(!u||await hashPw(pw,unhex(u.salt))!==u.h)return{ok:false,error:"Invalid email or password."};return{ok:true,name:u.name}}
+async function submitAuth(){const e=$("em").value.trim().toLowerCase(),pw=p.value,nm=$("nm").value.trim();
+ if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)){err.textContent="Enter a valid email.";return}
+ if(mode==="up"&&pw.length<8){err.textContent="Password must be at least 8 characters.";return}
+ let r=await api(mode==="up"?"/api/register":"/api/login",{email:e,password:pw,name:nm});
+ if(r===null){try{r=await localAuth(mode,e,pw,nm)}catch(x){err.textContent="This browser cannot store accounts here (private window or blocked storage).";return}}
+ if(r.ok){err.textContent="";$("login").style.display="none";askNotif();syncAssets()}else err.textContent=r.error||"Invalid email or password."}
+function loadAssets(){try{const d=JSON.parse(localStorage.getItem("wms_assets")||"null");if(!d)return;(d.tanks||[]).forEach(t=>{t.upd=new Date();t.leak=null;t.loss=0;registerAsset("tank",t,1)});(d.pipes||[]).forEach(p=>{p.upd=new Date();p.leak=null;p.loss=0;registerAsset("pipe",p,1)})}catch(e){}}
+loadAssets();
 fillAssets();render();setInterval(tick,3000);
