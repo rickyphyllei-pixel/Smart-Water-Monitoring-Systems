@@ -1,7 +1,8 @@
 """Smart Water Monitoring System - localhost server (Python standard library only, no install needed).
 Serves the frontend and provides the same REST API + SQLite database as the C++ backend.
 Run:  python serve.py   ->  http://localhost:8080   (login: admin / demo123)"""
-import hashlib, hmac, json, os, re, secrets, sqlite3, threading, time, webbrowser
+import hashlib, hmac, json, os, re, secrets, smtplib, sqlite3, threading, time, webbrowser
+from email.message import EmailMessage
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = os.path.dirname(os.path.abspath(__file__)); os.chdir(ROOT)
@@ -16,6 +17,27 @@ KEY = bytes.fromhex(open(KEYF).read().strip())
 def eh(e): return hmac.new(KEY, e.strip().lower().encode(), "sha256").hexdigest()  # emails are stored as keyed hashes
 for _r in db.execute("select id,email from accounts where email like '%@%'").fetchall(): db.execute("update accounts set email=? where id=?", (eh(_r[1]), _r[0]))
 db.commit()
+PENDING, SENDS = {}, {}
+def otp_hash(eid, otp): return hmac.new(KEY, (eid + ":" + otp).encode(), "sha256").hexdigest()
+def mail_cfg():
+    try: c = json.load(open("mail.json"))
+    except Exception: c = {}
+    c.setdefault("user", os.environ.get("SMTP_USER", "")); c.setdefault("app_password", os.environ.get("SMTP_PASS", ""))
+    return c
+def send_mail(to, subject, body):
+    """Returns (sent, dev). With no mail settings the message is printed in this window instead (dev mode)."""
+    c = mail_cfg()
+    if not (c.get("user") or c.get("host")):
+        print(f"\n[DEV MAIL - email sending is not set up, see README]\n  To: {to}\n  Subject: {subject}\n  {body}\n", flush=True); return True, True
+    try:
+        m = EmailMessage(); m["From"] = c.get("from") or c.get("user") or "noreply@localhost"; m["To"] = to; m["Subject"] = subject; m.set_content(body)
+        with smtplib.SMTP(c.get("host", "smtp.gmail.com"), int(c.get("port", 587)), timeout=10) as sm:
+            if c.get("starttls", True): sm.starttls()
+            if c.get("app_password"): sm.login(c["user"], c["app_password"].replace(" ", ""))
+            sm.send_message(m)
+        return True, False
+    except Exception as ex:
+        print("[MAIL ERROR]", ex, flush=True); return False, False
 def mk(email, name, pw):
     salt = secrets.token_hex(16)
     return db.execute("insert into accounts(email,name,salt,password_hash,created_at) values(?,?,?,?,datetime('now','localtime'))", (eh(email), name, salt, hpw(salt, pw))).lastrowid
@@ -59,6 +81,37 @@ class Handler(SimpleHTTPRequestHandler):
         t = secrets.token_hex(32)
         db.execute("insert into sessions values(?,?,datetime('now','localtime','+7 days'))", (t, aid)); db.commit()
         return f"sid={t}; HttpOnly; SameSite=Strict; Path=/" + ("; Max-Age=604800" if remember else "")
+    def reg_start(self, d):
+        e = str(d.get("email", "")).strip().lower(); pw = str(d.get("password", "")); nm = str(d.get("name", "")).strip()[:60]
+        if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", e) or len(pw) < 8:
+            return self.send_json({"ok": False, "error": "Enter a valid email and a password of at least 8 characters."}, 400)
+        eid = eh(e); now = time.time()
+        with lock:
+            if db.execute("select 1 from accounts where email=?", (eid,)).fetchone(): return self.send_json({"ok": False, "error": "That email is already registered."}, 409)
+            if PENDING.get(eid) and now - PENDING[eid]["sent"] < 30: return self.send_json({"ok": False, "error": "Please wait 30 seconds before asking for another code."}, 429)
+            SENDS[eid] = [t for t in SENDS.get(eid, []) if now - t < 3600]
+            if len(SENDS[eid]) >= 5: return self.send_json({"ok": False, "error": "Too many codes requested. Try again later."}, 429)
+        otp = f"{secrets.randbelow(10**6):06d}"; salt = secrets.token_hex(16)
+        ok, dev = send_mail(e, "Your Smart Water Monitoring verification code", f"Your verification code is {otp}\n\nIt expires in 10 minutes. If you did not try to register, ignore this message.")
+        if not ok: return self.send_json({"ok": False, "error": "Could not send the email. Check mail.json and your internet connection."}, 502)
+        with lock:
+            SENDS[eid].append(now); PENDING[eid] = {"name": nm, "salt": salt, "hash": hpw(salt, pw), "otp": otp_hash(eid, otp), "exp": now + 600, "tries": 0, "sent": now}
+        return self.send_json({"ok": True, "dev": dev})
+    def reg_verify(self, d):
+        e = str(d.get("email", "")).strip().lower(); eid = eh(e); otp = str(d.get("otp", "")).strip(); now = time.time()
+        with lock:
+            pr = PENDING.get(eid)
+            if not pr or now > pr["exp"]:
+                PENDING.pop(eid, None); return self.send_json({"ok": False, "error": "That code has expired. Request a new one."}, 400)
+            pr["tries"] += 1
+            if pr["tries"] > 5:
+                PENDING.pop(eid, None); return self.send_json({"ok": False, "error": "Too many wrong codes. Request a new one."}, 429)
+            if not hmac.compare_digest(pr["otp"], otp_hash(eid, otp)): return self.send_json({"ok": False, "error": "Wrong code. Check your email and try again."}, 400)
+            PENDING.pop(eid, None)
+            aid = db.execute("insert into accounts(email,name,salt,password_hash,created_at) values(?,?,?,?,datetime('now','localtime'))", (eid, pr["name"], pr["salt"], pr["hash"])).lastrowid
+            db.commit(); cookie = self.start(aid, d.get("remember", True) is not False)
+        threading.Thread(target=send_mail, args=(e, "Welcome to Smart Water Monitoring", f"Hello {pr['name'] or e}, your account is ready. You are now logged in.")).start()
+        return self.send_json({"ok": True, "name": pr["name"]}, 200, cookie)
     def do_OPTIONS(self):
         self.send_response(204); self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Headers", "Content-Type"); self.end_headers()
@@ -86,16 +139,10 @@ class Handler(SimpleHTTPRequestHandler):
         super().do_GET()
     def do_POST(self):
         d = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}"); p = self.path
-        if p not in ("/api/login", "/api/register") and self.uid() is None: return self.send_json({"ok": False, "error": "Please log in"}, 401)
+        if p == "/api/register/start": return self.reg_start(d)
+        if p == "/api/register/verify": return self.reg_verify(d)
+        if p not in ("/api/login",) and self.uid() is None: return self.send_json({"ok": False, "error": "Please log in"}, 401)
         with lock:
-            if p == "/api/register":
-                e = d.get("email", "").strip().lower(); pw = d.get("password", ""); nm = d.get("name", "").strip()[:60]
-                if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", e) or len(pw) < 8:
-                    return self.send_json({"ok": False, "error": "Enter a valid email and a password of at least 8 characters."}, 400)
-                if db.execute("select 1 from accounts where email=?", (eh(e),)).fetchone():
-                    return self.send_json({"ok": False, "error": "That email is already registered."}, 409)
-                aid = mk(e, nm, pw); db.commit()
-                return self.send_json({"ok": True, "name": nm}, 200, self.start(aid, d.get("remember", True) is not False))
             if p == "/api/login":
                 e = d.get("email", "").strip().lower(); now = time.time()
                 FAILS[e] = [t for t in FAILS.get(e, []) if now - t < 60]
@@ -103,7 +150,9 @@ class Handler(SimpleHTTPRequestHandler):
                 r = db.execute("select id,salt,password_hash,name from accounts where email=?", (eh(e),)).fetchone()
                 if not (r and hmac.compare_digest(hpw(r[1], d.get("password", "")), r[2])):
                     FAILS[e].append(now); return self.send_json({"ok": False, "error": "Invalid email or password."}, 401)
-                return self.send_json({"ok": True, "name": r[3]}, 200, self.start(r[0], d.get("remember", True) is not False))
+                ck = self.start(r[0], d.get("remember", True) is not False)
+                threading.Thread(target=send_mail, args=(e, "New login to Smart Water Monitoring", f"Hello {r[3] or e},\n\nYour account was just used to log in on {time.strftime('%d %b %Y at %H:%M')} from {self.client_address[0]}.\nIf this was not you, change your password.")).start()
+                return self.send_json({"ok": True, "name": r[3]}, 200, ck)
             if p == "/api/logout":
                 db.execute("delete from sessions where token=?", (self.token(),)); db.commit()
                 return self.send_json({"ok": True}, 200, "sid=; Path=/; Max-Age=0")

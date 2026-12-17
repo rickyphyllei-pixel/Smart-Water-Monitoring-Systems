@@ -56,3 +56,13 @@ database/    schema.sql (users, assets, alerts)
 serve.py     Python localhost server (API + SQLite)
 CMakeLists.txt, run.bat, run.sh, __main__.py
 ```
+
+## Email verification codes and login messages (Gmail)
+Registering needs a 6-digit code that the server emails to the address being registered, and every login sends a short "new login" message to that address.
+1. In your Google account turn on **2-Step Verification**, then create an **App password** (Google Account > Security > App passwords).
+2. Copy `mail.example.json` to `mail.json` and fill in your Gmail address and the app password. `mail.json` is in `.gitignore`: never upload it.
+3. Start the server (`python .`). The window says whether email sending is on.
+
+Without `mail.json` the server still works in test mode: the code and the messages are printed in the server window instead of being emailed.
+
+Privacy: passwords are stored only as salted PBKDF2 hashes, emails only as keyed hashes (key in `secret.key`), in the local `smart_water_monitoring.db`. Neither file is ever sent to the browser or uploaded (both are in `.gitignore`).

@@ -24,7 +24,7 @@
     </div>
     <div id="login">
         <div>
-            <div class="tag">LIVE · 4 TANKS · 5 PIPELINES</div>
+            <div class="tag">LIVE WATER NETWORK MONITORING</div>
             <div class="hl"><span class="c1">EVERY DROP</span><br><span class="c2">COUNTED</span></div>
             <div class="mu">LEAKS FOUND IN MINUTES, NOT DAYS</div>
         </div>
@@ -34,14 +34,23 @@
                     style="filter:drop-shadow(0 0 6px #ff2fa0);margin-right:10px">
                     <path d="M20 3C14 12 9 17 9 23a11 11 0 0022 0c0-6-5-11-11-20z" fill="#ff2fa0" />
                 </svg>SMART WATER</div>
-            <div><button class="act" id="tabIn" onclick="authMode('in')">Login</button><button class="act gray"
-                    id="tabUp" onclick="authMode('up')">Register</button></div>
-            <input id="nm" placeholder="Full name" autocomplete="name" style="display:none">
-            <input id="em" type="email" placeholder="Email" autocomplete="email">
-            <input id="p" type="password" placeholder="Password" autocomplete="current-password">
-            <label class="mu"><input type="checkbox" style="width:auto"
-                    onchange="p.type=this.checked?'text':'password'"> Show password</label>
-            <div id="err" class="bad mu"></div><button class="act" id="goBtn" onclick="submitAuth()">Login</button>
+            <form id="authForm" onsubmit="submitAuth();return false">
+                <div><button type="button" class="act" id="tabIn" onclick="authMode('in')">Login</button><button
+                        type="button" class="act gray" id="tabUp" onclick="authMode('up')">Register</button></div>
+                <input id="nm" name="name" placeholder="Full name" autocomplete="name" style="display:none">
+                <input id="em" name="email" type="email" placeholder="Email" autocomplete="username" required>
+                <input id="p" name="password" type="password" placeholder="Password" autocomplete="current-password"
+                    required>
+                <label class="mu"><input type="checkbox" style="width:auto"
+                        onchange="p.type=this.checked?'text':'password'"> Show password</label>
+                <label class="mu"><input id="rem" type="checkbox" style="width:auto" checked> Remember me</label>
+                <div id="otpBox" style="display:none">
+                    <div class="mu" id="otpMsg"></div><input id="otp" inputmode="numeric" maxlength="6"
+                        placeholder="6-digit code" autocomplete="one-time-code"><button type="button" class="act gray"
+                        onclick="startRegister($('em').value.trim().toLowerCase(),p.value)">Resend code</button>
+                </div>
+                <div id="err" class="bad mu"></div><button type="submit" class="act" id="goBtn">Login</button>
+            </form>
             <div class="mu">Demo account: demo@smartwater.com / demo123</div>
         </div>
     </div>
@@ -53,6 +62,7 @@
         <button class="on" data-s="dash">Dashboard</button><button data-s="assets">Assets</button><button
             data-s="net">Network</button><button data-s="sim">Leak simulator</button><button data-s="alerts">Alerts<span
                 id="nb" class="bd"></span></button><button data-s="reports">Reports</button>
+        <div class="lo" id="logout" onclick="logout()">Log out</div>
     </nav>
     <main>
         <div class="top">
@@ -101,10 +111,10 @@
                 <div class="bad mu" id="fPipeErr"></div><button class="act" onclick="addPipe()">Save
                     pipeline</button><button class="act gray" onclick="showForm('')">Cancel</button>
             </div>
-            <h2>Water tanks</h2>
+            <h2 id="hT">Water tanks</h2>
             <div class="grid" id="tankGrid"></div>
             <div class="card" id="tankDetail">Select a tank for details.</div>
-            <h2 style="margin-top:22px">Pipelines</h2>
+            <h2 id="hP" style="margin-top:22px">Pipelines</h2>
             <div class="card wrap">
                 <table id="pipeTbl"></table>
             </div>

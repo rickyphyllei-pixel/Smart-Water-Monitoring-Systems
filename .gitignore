@@ -3,3 +3,5 @@ __pycache__/
 build/
 bin/
 .vscode/
+secret.key
+mail.json
